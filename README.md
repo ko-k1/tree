@@ -1,0 +1,136 @@
+# tree-rs
+
+A fast, Linux-first implementation of the classic `tree(1)` directory listing
+command. The current state is an **alpha**: the core listing path works and is
+measured, but this is not yet a full drop-in replacement for upstream `tree`.
+
+## Why
+
+`tree` is useful and ubiquitous, but its output path was not designed around
+raw directory syscalls. `tree-rs` keeps the familiar output while using
+`openat(2)` and `getdents64(2)` directly, avoiding per-entry allocation and
+avoiding `stat` calls for ordinary entries whose `d_type` is decisive.
+
+## Status
+
+- Version: `0.1.0-alpha.1` (source draft; no tagged release yet).
+- Platform: Linux only.
+- One root path per invocation.
+- Supported options: `-a`, `-d`, `-L`, `-f`, `-i`, `-n`, `-C`, `-F`, `-s`,
+  `-h`, `-U`, `-r`, `--noreport`, `--dirsfirst`, `--sort=name|none`, and
+  `--color=auto|always|never`.
+- Output uses UTF-8 box drawing and byte-order name sorting. It does not use
+  locale collation or select an ASCII graphics charset. For byte-identical
+  comparisons with upstream `tree`, use `LC_ALL=C.UTF-8`.
+- Color is enabled automatically when stdout is a TTY. `-n` disables it and
+  `-C` enables it.
+
+See [docs/STATUS.md](docs/STATUS.md) for the verified surface and known gaps.
+
+## Build
+
+Requires Linux and Rust 1.85 or newer.
+
+```sh
+cargo build --release
+./target/release/tree -n .
+```
+
+Run the checks:
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Usage
+
+```sh
+# Default listing; color only when stdout is a terminal.
+tree
+
+# Two levels, directories only.
+tree -d -L 2 .
+
+# Include hidden entries, mark file types, and omit the summary.
+tree -a -F --noreport src
+
+# Print sizes in bytes, or human-readable units.
+tree -s .
+tree -h .
+```
+
+Use `tree --help` for the complete alpha option list. Note that `-h` means
+human-readable sizes, not help, matching upstream `tree`.
+
+## Performance
+
+Preliminary results from three benchmark sessions on 2026-12-01. Each session
+used seven warm-cache runs with stdout sent to `/dev/null`, after verifying
+output byte-for-byte against `tree`. The table shows the range of the three
+session medians. The machine is an Arch Linux ARM aarch64 system with an
+8-core Qualcomm Oryon CPU, 15 GiB RAM, and btrfs. Reference: `tree` 2.1.0.
+
+| Corpus | tree-rs | tree | Relative |
+| --- | ---: | ---: | ---: |
+| 20,000 files in one directory | 7.4-9.8 ms | 47.0-51.6 ms | 5.3-7.0x |
+| 300 nested directories | 4.6-6.2 ms | 16.5-23.0 ms | 2.8-4.0x |
+| 100 dirs x 100 files | 3.8-7.0 ms | 25.2-29.3 ms | 4.2-6.6x |
+| `/usr/include` (40,807 entries) | 24.9-29.9 ms | 106.4-124.2 ms | 4.1-4.3x |
+
+These numbers are evidence for this implementation on this machine, not a
+universal "fastest" claim; run-to-run variance is material. Re-run them locally:
+
+```sh
+cargo build --release
+python3 bench/gen.py --force
+python3 bench/run.py
+```
+
+The benchmark generator writes deterministic wide, deep, and mixed corpora to
+`bench/corpus/` (gitignored). `bench/run.py` also measures `/usr/include` when
+it exists.
+
+## Compatibility Notes
+
+- `-U` disables sorting entirely; as with upstream, `-r` has no effect then.
+- `-F` follows upstream's display behavior: directories get `/`, fifos `|`,
+  sockets `=`, and executable regular files `*`. Symlinks display their target
+  and do not get an extra `@`; the target itself is classified and colored.
+  A symlink to a directory is sorted and counted as a directory, but is not
+  descended.
+- `-d` reports only directory counts.
+- A missing root exits with status 2. An existing but unreadable root prints
+  `[error opening dir]`, keeps upstream's observed exit status 0, and counts
+  the root as one file. This includes broken symlinks and symlinks to files.
+- A symlink used as the root is shown with symlink metadata and an `@` suffix
+  under `-F`; its directory target is still traversed.
+- `--sort=none` and `--color=...` are alpha extensions; upstream `tree` 2.1.0
+  does not accept those two spellings.
+- `-q` is explicitly rejected in this alpha.
+
+## Documentation
+
+See [docs/INDEX.md](docs/INDEX.md). Release history is in
+[CHANGELOG.md](CHANGELOG.md).
+
+Key pages:
+
+- [Vision](docs/VISION.md) — purpose, goals, and principles.
+- [Architecture](docs/ARCHITECTURE.md) — components, data flow, and boundaries.
+- [Status](docs/STATUS.md) — what is verified and what is still missing.
+- [Roadmap](docs/ROADMAP.md) — intended next work.
+- [ADR 0001](docs/adr/0001-rust-linux-first.md) — Rust and Linux-first choices.
+
+## Project Policies
+
+- [Security](SECURITY.md)
+- [Contributing](CONTRIBUTING.md)
+- [Support](SUPPORT.md)
+
+## Agent Guidance
+
+Repository-wide agent instructions are in [AGENTS.md](AGENTS.md), with
+specialized guidance under [.agents/](.agents/). These files document working
+agreements for this repository; they do not override project policy.

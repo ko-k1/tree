@@ -1,0 +1,28 @@
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Editor temporary files
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+
+# Rust build artifacts
+/target/
+
+# Benchmark corpus and Python cache
+/bench/corpus/
+__pycache__/
+*.py[cod]
+
+# Profiling and temporary benchmark output
+perf.data*
+*.perf

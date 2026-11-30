@@ -1,0 +1,23 @@
+[package]
+name = "tree-rs"
+version = "0.1.0-alpha.1"
+edition = "2024"
+rust-version = "1.85"
+description = "A fast, Linux-first tree(1) implementation"
+license = "MIT"
+readme = "README.md"
+keywords = ["tree", "filesystem", "cli"]
+categories = ["command-line-utilities", "filesystem"]
+
+[dependencies]
+libc = "0.2"
+
+[[bin]]
+name = "tree"
+path = "src/main.rs"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
