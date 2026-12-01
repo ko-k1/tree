@@ -41,6 +41,25 @@ fn fixture() -> TempTree {
     TempTree(root)
 }
 
+fn parallel_fixture() -> TempTree {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "tree-rs-parallel-test-{}-{unique}",
+        std::process::id()
+    ));
+    for dir_index in 0..40 {
+        let dir = root.join(format!("d{dir_index:02}"));
+        fs::create_dir_all(&dir).unwrap();
+        for file_index in 0..4 {
+            fs::write(dir.join(format!("f{file_index}.txt")), "x").unwrap();
+        }
+    }
+    TempTree(root)
+}
+
 fn run(root: &Path, args: &[&str]) -> Output {
     Command::new(BIN)
         .current_dir(root)
@@ -200,18 +219,35 @@ fn broken_root_symlink_counts_as_a_file() {
 }
 
 #[test]
-fn non_utf8_names_are_emitted_as_bytes() {
+fn non_utf8_names_are_escaped_like_upstream() {
     let fixture = fixture();
     let name = OsStr::from_bytes(b"bad-\xff-name");
     fs::write(fixture.0.join(name), "x").unwrap();
     let output = run(&fixture.0, &["-n", "--noreport", "."]);
     assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("bad-\\377-name"));
     assert!(
-        output
+        !output
             .stdout
             .windows(name.as_bytes().len())
             .any(|w| w == name.as_bytes())
     );
+}
+
+#[test]
+fn non_utf8_symlink_targets_are_escaped() {
+    let fixture = fixture();
+    symlink(OsStr::from_bytes(b"target-\xff"), fixture.0.join("badlink")).unwrap();
+    let output = run_stdout(&fixture.0, &["-n", "--noreport", "."]);
+    assert!(output.contains("badlink -> target-\\377"));
+}
+
+#[test]
+fn control_characters_in_names_are_escaped() {
+    let fixture = fixture();
+    fs::write(fixture.0.join("line\nname"), "x").unwrap();
+    let output = run_stdout(&fixture.0, &["-n", "--noreport", "."]);
+    assert!(output.contains("line\\012name"));
 }
 
 #[test]
@@ -232,6 +268,13 @@ fn color_output_uses_expected_codes() {
 }
 
 #[test]
+fn forced_color_wins_over_a_later_no_color_flag() {
+    let fixture = fixture();
+    let output = run_stdout(&fixture.0, &["-C", "-n", "--noreport", "."]);
+    assert!(output.contains("\x1b[01;34malpha\x1b[0m"));
+}
+
+#[test]
 fn colored_suffix_follows_the_reset() {
     let fixture = fixture();
     let output = run_stdout(&fixture.0, &["-C", "-F", "--noreport", "."]);
@@ -248,10 +291,22 @@ fn byte_sizes_use_an_eleven_column_field() {
 }
 
 #[test]
-fn human_sizes_use_a_four_column_field() {
+fn human_sizes_use_the_correct_unit() {
     let fixture = fixture();
+    fs::write(fixture.0.join("kib"), vec![0u8; 1024]).unwrap();
+    fs::write(fixture.0.join("tenk"), vec![0u8; 10 * 1024]).unwrap();
     let output = run_stdout(&fixture.0, &["-n", "-h", "--noreport", "."]);
-    assert!(output.contains("[   1]  a.txt"));
+    assert!(output.contains("[1.0K]  kib"));
+    assert!(output.contains("[ 10K]  tenk"));
+}
+
+#[test]
+fn human_size_wins_over_a_later_bytes_flag() {
+    let fixture = fixture();
+    fs::write(fixture.0.join("kib"), vec![0u8; 1024]).unwrap();
+    let output = run_stdout(&fixture.0, &["-n", "-h", "-s", "--noreport", "."]);
+    assert!(output.contains("[1.0K]  kib"));
+    assert!(!output.contains("[       1024]  kib"));
 }
 
 #[test]
@@ -284,6 +339,43 @@ fn file_root_counts_as_one_file() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("  [error opening dir]"));
     assert!(stdout.contains("0 directories, 1 file"));
+}
+
+#[test]
+fn dirs_only_classify_omits_directory_suffix() {
+    let fixture = fixture();
+    let output = run_stdout(&fixture.0, &["-n", "-d", "-F", "."]);
+    assert!(output.starts_with(".\n"));
+    assert!(!output.contains("alpha/"));
+    assert!(!output.contains("sub/"));
+    assert!(!output.contains("beta/"));
+}
+
+#[test]
+fn dirsfirst_reverse_keeps_directories_before_files() {
+    let fixture = fixture();
+    let output = run_stdout(&fixture.0, &["-n", "--dirsfirst", "-r", "--noreport", "."]);
+    assert!(output.starts_with(".\n├── beta\n├── alpha\n"));
+    assert!(output.find("alpha").unwrap() < output.find("a.txt").unwrap());
+    assert!(output.contains("│\u{a0}\u{a0} ├── sub\n"));
+}
+
+#[test]
+fn parallel_output_matches_sequential() {
+    let fixture = parallel_fixture();
+    for args in [
+        &["-n", "-s", "-F", "-f"][..],
+        &["-n", "-d", "-F", "--dirsfirst", "-r"][..],
+        &["-n", "-L", "2"][..],
+        &["-n", "-i", "-F"][..],
+        &["-n", "-a", "-C", "-F"][..],
+    ] {
+        let sequential = run_stdout(&fixture.0, args);
+        let mut parallel_args = vec!["-j", "4"];
+        parallel_args.extend_from_slice(args);
+        let parallel = run_stdout(&fixture.0, &parallel_args);
+        assert_eq!(parallel, sequential, "args: {args:?}");
+    }
 }
 
 #[test]

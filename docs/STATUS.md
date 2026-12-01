@@ -5,43 +5,62 @@ Last reviewed: 2026-12-01
 ## Current State
 
 The repository contains a working alpha implementation of `tree-rs` (Cargo
-package version `0.1.0-alpha.1`). It builds a single `tree` binary from four
-modules, has 27 passing tests (6 CLI unit tests and 21 integration tests), and
-has a reproducible benchmark harness. No tagged release or packaged artifact
-exists yet.
+package version `0.1.0-alpha.1`). It builds a single `tree` binary, has 35
+passing tests (8 CLI unit tests and 28 integration tests), and has a reproducible
+benchmark harness. The default traversal is streaming and single-threaded;
+`-j N` opts into bounded parallel subtree traversal. No tagged release or
+packaged artifact exists yet.
 
 Supported options are `-a`, `-d`, `-L`, `-f`, `-i`, `-n`, `-C`, `-F`, `-s`,
-`-h`, `-U`, `-r`, `--noreport`, `--dirsfirst`, `--sort=name|none`, and
-`--color=auto|always|never`. Only one root path is accepted.
+`-h`, `-U`, `-r`, `-j N`, `--jobs N`, `--noreport`, `--dirsfirst`,
+`--sort=name|none`, and `--color=auto|always|never`. Only one root path is
+accepted. `-j` is a tree-rs extension; upstream 2.1.0 has no parallel option.
 
 ## Verified
 
 - `cargo fmt --check` passes.
 - `cargo clippy --all-targets -- -D warnings` passes.
-- `cargo test` passes: 6 unit tests and 21 integration tests.
-- `cargo build --release` produces `target/release/tree`.
+- `cargo test --locked` passes: 8 unit tests and 28 integration tests.
+- `cargo build --release --locked` produces `target/release/tree`.
 - Differential output matches `tree` 2.1.0 on the integration fixture under
   `LC_ALL=C.UTF-8` for: default listing, `-a`, `-d`, `-i`, `-f`, `-L 2`, `-F`,
   `-s`, `-h`, `-r`, `--dirsfirst`, `-U`, and color (`-C`, including `-C -F`).
+  It also covers the source-derived edges `-d -F`, `--dirsfirst -r`, `-h -s`,
+  and `-C -n`.
 - On `/usr/include` (40,807 output lines), `tree-rs -n --noreport` is
-  byte-identical to `tree -n --noreport` under `LC_ALL=C.UTF-8`.
+  byte-identical to `tree -n --noreport` under `LC_ALL=C.UTF-8` at `-j 1`,
+  `-j 4`, and `-j 8`.
 - Root cases match for default, `-s`, `-h`, `-F`, `-C`, `-C -F`, `-d`, and
   `-f`: missing paths, regular files, broken symlinks, and symlinks to
   directories or files.
 - Child symlink-to-directory entries match for default, `-s`, `-F`, `-C`,
   `-C -F`, `-d`, `--dirsfirst`, and `-U`: they are counted and sorted as
   directories but not descended, and their targets are classified and colored.
+- Non-UTF-8 names and valid UTF-8 names containing control bytes are escaped
+  like upstream's `printit` (`\377`, `\012`, and so on), including the same
+  escaping for symlink targets.
 - Root error behavior matches observed `tree` behavior: a missing root exits
   2 with a zero summary; a file root, broken symlink, or permission-denied
   directory prints `[error opening dir]`, exits 0, and counts the root as one
   file. A symlink used as the root keeps symlink metadata while its target is
   traversed.
-- Benchmark medians across three 7-run sessions (warm cache, stdout
-  `/dev/null`, this aarch64/btrfs machine) ranged: 7.4-9.8 ms vs 47.0-51.6 ms
-  (wide), 4.6-6.2 ms vs 16.5-23.0 ms (deep), 3.8-7.0 ms vs 25.2-29.3 ms
-  (mixed), and 24.9-29.9 ms vs 106.4-124.2 ms (`/usr/include`). Output
-  verification passed for every case. See [ROADMAP.md](ROADMAP.md) for what this
-  does not establish.
+- The parallel walker is checked against the streaming walker for output and
+  status with default flags, `-s -F -f`, `-d -F --dirsfirst -r`, `-L 2`,
+  `-i -F`, and `-a -C -F`, and against the reference for `/usr/include` and the
+  fixture at several worker counts.
+- Benchmark medians across three 9-run sessions (warm cache, stdout
+  `/dev/null`, this aarch64/btrfs machine) ranged: 7.9-9.2 ms vs 47.3-51.4 ms
+  (wide), 2.7-3.0 ms vs 11.5-12.4 ms (deep), 2.8-3.8 ms vs 23.6-25.4 ms
+  (mixed), and 22.5-24.2 ms vs 102.6-111.4 ms (`/usr/include`). Output
+  verification passed for every case. Host load was not controlled; medians
+  are not directly comparable across benchmark tables.
+- Repeated seven- and nine-run comparisons of the opt-in parallel path were
+  inconsistent: one `-h` run improved mixed 13.2 ms to 8.3 ms and a `-C` run
+  improved `/usr/include` 81.2 ms to 55.3 ms, while another `-C` run regressed
+  mixed 13.8 ms to 25.2 ms and `/usr/include` 60.0 ms to 92.0 ms. Plain output
+  showed no reliable gain. The default therefore remains sequential; see
+  [UPSTREAM.md](UPSTREAM.md) and
+  [ADR 0002](adr/0002-opt-in-parallel-traversal.md).
 
 ## Partial or Missing
 
@@ -58,25 +77,35 @@ Supported options are `-a`, `-d`, `-L`, `-f`, `-i`, `-n`, `-C`, `-F`, `-s`,
   block devices, and sockets are mapped but not exercised by an integration
   test.
 - There is no terminal-width handling, paging, or output file option.
-- The traversal is single-threaded and recursive.
+- The default traversal is single-threaded and recursive. The opt-in parallel
+  path is also recursive and retains the full tree until rendering.
+- A failed `readlinkat` prints no target text; upstream prints a literal error
+  placeholder. This is an unexercised output divergence.
+- Environment color controls (`NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`) are not
+  implemented; only flags and TTY detection are honored.
 - Benchmarking covers warm caches and `/dev/null` output only; cold-cache,
-  TTY, pipe, memory, and multi-filesystem behavior are not measured.
+  TTY, pipe, parallel memory, and multi-filesystem behavior are not measured.
 - There is no packaging, installation script, man page, or release tag.
 
 ## Unverified
 
 - The claim that this is the world's fastest `tree`. The current evidence is
   limited to one machine and the recorded corpora.
+- Whether `-j N` helps on filesystems with slow `lstat`/`DT_UNKNOWN`, or at
+  worker counts above 8. The current parallel evidence is from one host.
 - Behavior on filesystems where `d_type` is frequently `DT_UNKNOWN`, such as
   some network or FUSE filesystems.
 - Directory arenas approaching the 32-bit offset limit, or recursion deep
   enough to exhaust the stack.
-- Byte-for-byte behavior for non-UTF-8 names against upstream, especially
-  when upstream applies locale collation.
+- Exhaustive byte-for-byte behavior for arbitrary valid/non-UTF-8 names under
+  non-C locales, especially when upstream applies locale collation or wide
+  character printability differs. The C.UTF-8 control-byte and invalid-byte
+  paths are covered.
 - Correctness on x86_64, musl, non-btrfs filesystems, or kernels older than
   the development environment.
 - Socket, character-device, and block-device suffix and color combinations.
 
 This file describes present reality, not planned work. Keep plans in
-[ROADMAP.md](ROADMAP.md), and avoid treating a passing test as evidence for
+[ROADMAP.md](ROADMAP.md), source-level compatibility notes in
+[UPSTREAM.md](UPSTREAM.md), and avoid treating a passing test as evidence for
 behavior the test does not exercise.

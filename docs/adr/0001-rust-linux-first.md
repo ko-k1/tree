@@ -27,7 +27,8 @@ microbenchmarks.
   `readlinkat(2)`, and direct `write(2)` through a narrow backend in
   `src/sys.rs`.
 - Use a depth-first, single-threaded walk for deterministic output and a
-  simple ownership model.
+  simple ownership model. ADR 0002 later adds an opt-in parallel path; the
+  default remains this streaming walk.
 - Emit UTF-8 box drawing and sort names by raw bytes. Compare against
   `LC_ALL=C.UTF-8 tree` so the benchmark has a stable reference.
 - Support one root path in the alpha and reject unsupported options rather

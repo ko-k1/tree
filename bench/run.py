@@ -18,8 +18,18 @@ DEFAULT_BINARY = REPO / "target" / "release" / "tree"
 DEFAULT_CORPUS = Path(__file__).resolve().parent / "corpus"
 
 
-def command(binary: str, path: Path) -> list[str]:
-    return [binary, "-n", "--noreport", str(path)]
+def command(
+    binary: str,
+    path: Path,
+    jobs: int | None = None,
+    extra: tuple[str, ...] = (),
+) -> list[str]:
+    cmd = [binary]
+    if jobs is not None:
+        cmd.extend(["-j", str(jobs)])
+    cmd.extend(extra)
+    cmd.extend(["-n", "--noreport", str(path)])
+    return cmd
 
 
 def run_once(cmd: list[str], env: dict[str, str]) -> float:
@@ -39,15 +49,22 @@ def run_once(cmd: list[str], env: dict[str, str]) -> float:
     return elapsed
 
 
-def verify(binary: str, reference: str, path: Path, env: dict[str, str]) -> bool:
+def verify(
+    binary: str,
+    reference: str,
+    path: Path,
+    env: dict[str, str],
+    jobs: int | None,
+    extra: tuple[str, ...],
+) -> bool:
     ours = subprocess.run(
-        command(binary, path),
+        command(binary, path, jobs, extra),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
     )
     ref = subprocess.run(
-        command(reference, path),
+        command(reference, path, extra=extra),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
@@ -75,8 +92,22 @@ def main() -> int:
     parser.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     parser.add_argument("--iterations", type=int, default=7)
     parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=None,
+        help="worker count passed to tree-rs (default: 1, sequential)",
+    )
+    parser.add_argument(
+        "--tree-arg",
+        action="append",
+        default=[],
+        metavar="ARG",
+        help="extra argument passed to both binaries (repeatable)",
+    )
     parser.add_argument("--no-verify", action="store_true")
     args = parser.parse_args()
+    extra = tuple(args.tree_arg)
 
     binary = str(args.binary)
     if not args.binary.is_file():
@@ -84,6 +115,9 @@ def main() -> int:
         return 2
     if shutil.which(args.reference) is None:
         print(f"missing reference command: {args.reference}", file=sys.stderr)
+        return 2
+    if args.jobs is not None and args.jobs < 1:
+        print("--jobs must be greater than 0", file=sys.stderr)
         return 2
 
     cases: list[tuple[str, Path]] = []
@@ -101,10 +135,13 @@ def main() -> int:
 
     env = dict(os.environ)
     env["LC_ALL"] = "C.UTF-8"
-    env["NO_COLOR"] = "1"
+    env.pop("NO_COLOR", None)
 
     print(f"binary:    {binary}")
     print(f"reference: {shutil.which(args.reference)}")
+    jobs = "1 (default)" if args.jobs is None else str(args.jobs)
+    print(f"jobs:      {jobs}")
+    print(f"extra:     {' '.join(extra) if extra else '(none)'}")
     print(f"iterations: {args.iterations} (warmup {args.warmup})\n")
     print(f"{'case':<14} {'tree-rs ms':>10} {'tree ms':>10} {'speedup':>9} {'verify':>7}")
     print("-" * 56)
@@ -113,22 +150,22 @@ def main() -> int:
     for name, path in cases:
         ok = True
         if not args.no_verify:
-            ok = verify(binary, args.reference, path, env)
+            ok = verify(binary, args.reference, path, env, args.jobs, extra)
             failed = failed or not ok
 
         for _ in range(args.warmup):
-            run_once(command(binary, path), env)
-            run_once(command(args.reference, path), env)
+            run_once(command(binary, path, args.jobs, extra), env)
+            run_once(command(args.reference, path, extra=extra), env)
 
         ours_times: list[float] = []
         ref_times: list[float] = []
         for i in range(args.iterations):
             if i % 2 == 0:
-                ours_times.append(run_once(command(binary, path), env))
-                ref_times.append(run_once(command(args.reference, path), env))
+                ours_times.append(run_once(command(binary, path, args.jobs, extra), env))
+                ref_times.append(run_once(command(args.reference, path, extra=extra), env))
             else:
-                ref_times.append(run_once(command(args.reference, path), env))
-                ours_times.append(run_once(command(binary, path), env))
+                ref_times.append(run_once(command(args.reference, path, extra=extra), env))
+                ours_times.append(run_once(command(binary, path, args.jobs, extra), env))
 
         ours = statistics.median(ours_times) * 1000
         ref = statistics.median(ref_times) * 1000

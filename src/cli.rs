@@ -26,6 +26,7 @@ pub struct Config {
     pub all: bool,
     pub dirs_only: bool,
     pub max_depth: Option<usize>,
+    pub jobs: usize,
     pub full_path: bool,
     pub no_indent: bool,
     pub color: ColorMode,
@@ -44,6 +45,7 @@ impl Default for Config {
             all: false,
             dirs_only: false,
             max_depth: None,
+            jobs: 1,
             full_path: false,
             no_indent: false,
             color: ColorMode::Auto,
@@ -90,6 +92,14 @@ where
                 "--version" => return Ok(Action::Version),
                 "--noreport" => cfg.report = false,
                 "--dirsfirst" => cfg.dirs_first = true,
+                "--jobs" => {
+                    i += 1;
+                    let value = args
+                        .get(i)
+                        .and_then(|v| v.to_str())
+                        .ok_or_else(|| "option '--jobs' requires an argument".to_string())?;
+                    cfg.jobs = parse_jobs(value)?;
+                }
                 "--sort" => {
                     i += 1;
                     let value = args
@@ -105,6 +115,9 @@ where
                         .and_then(|v| v.to_str())
                         .ok_or_else(|| "option '--color' requires an argument".to_string())?;
                     cfg.color = parse_color(value)?;
+                }
+                _ if s.starts_with("--jobs=") => {
+                    cfg.jobs = parse_jobs(&s[7..])?;
                 }
                 _ if s.starts_with("--sort=") => {
                     cfg.sort = parse_sort(&s[7..])?;
@@ -129,10 +142,22 @@ where
                     'd' => cfg.dirs_only = true,
                     'f' => cfg.full_path = true,
                     'i' => cfg.no_indent = true,
-                    'n' => cfg.color = ColorMode::Never,
+                    'n' => {
+                        // -C is a force-color request and wins over -n even
+                        // when -n appears later, matching upstream.
+                        if cfg.color != ColorMode::Always {
+                            cfg.color = ColorMode::Never;
+                        }
+                    }
                     'C' => cfg.color = ColorMode::Always,
                     'F' => cfg.classify = true,
-                    's' => cfg.size = Some(SizeMode::Bytes),
+                    's' => {
+                        // Upstream's -h also sets the size flag and takes
+                        // precedence regardless of option order.
+                        if cfg.size != Some(SizeMode::Human) {
+                            cfg.size = Some(SizeMode::Bytes);
+                        }
+                    }
                     'h' => cfg.size = Some(SizeMode::Human),
                     'U' => cfg.sort = SortMode::None,
                     'r' => cfg.reverse = true,
@@ -150,6 +175,20 @@ where
                                 .to_string()
                         };
                         cfg.max_depth = Some(parse_level(&value)?);
+                    }
+                    'j' => {
+                        let value = if j < s.len() {
+                            let value = &s[j..];
+                            j = s.len();
+                            value.to_string()
+                        } else {
+                            i += 1;
+                            args.get(i)
+                                .and_then(|v| v.to_str())
+                                .ok_or_else(|| "option '-j' requires an argument".to_string())?
+                                .to_string()
+                        };
+                        cfg.jobs = parse_jobs(&value)?;
                     }
                     '?' => return Ok(Action::Help),
                     _ => return Err(format!("invalid option -- '{c}'")),
@@ -189,6 +228,16 @@ fn parse_color(value: &str) -> Result<ColorMode, String> {
     }
 }
 
+fn parse_jobs(value: &str) -> Result<usize, String> {
+    let jobs: usize = value
+        .parse()
+        .map_err(|_| "Invalid job count, must be greater than 0.".to_string())?;
+    if jobs == 0 {
+        return Err("Invalid job count, must be greater than 0.".to_string());
+    }
+    Ok(jobs)
+}
+
 fn parse_level(value: &str) -> Result<usize, String> {
     let level: usize = value
         .parse()
@@ -201,7 +250,7 @@ fn parse_level(value: &str) -> Result<usize, String> {
 
 pub fn usage() -> &'static str {
     concat!(
-        "usage: tree [-acdfhinrsUCF] [-L level] [--noreport] [--dirsfirst]\n",
+        "usage: tree [-acdfhinrsUCF] [-L level] [-j jobs] [--noreport] [--dirsfirst]\n",
         "       [--sort=name|none] [--color=auto|always|never] [directory]\n",
         "\n",
         "List contents of directories in a tree-like format.\n",
@@ -210,6 +259,7 @@ pub fn usage() -> &'static str {
         "  -a            All files are listed.\n",
         "  -d            List directories only.\n",
         "  -L level      Descend only level directories deep (level > 0).\n",
+        "  -j, --jobs N  Use N worker threads (default: 1, sequential).\n",
         "  -f            Print the full path prefix for each file.\n",
         "  -i            Don't print indentation lines.\n",
         "  --noreport    Turn off file/directory count at end of tree listing.\n",
@@ -251,6 +301,7 @@ mod tests {
         };
         assert_eq!(cfg.root, PathBuf::from("."));
         assert_eq!(cfg.sort, SortMode::Name);
+        assert_eq!(cfg.jobs, 1);
         assert!(cfg.report);
     }
 
@@ -270,6 +321,7 @@ mod tests {
         let Action::Run(equals) = run(&[
             "--sort=none",
             "--color=always",
+            "--jobs=3",
             "--noreport",
             "--dirsfirst",
             "src",
@@ -279,21 +331,38 @@ mod tests {
         };
         assert_eq!(equals.sort, SortMode::None);
         assert_eq!(equals.color, ColorMode::Always);
+        assert_eq!(equals.jobs, 3);
         assert!(!equals.report);
         assert!(equals.dirs_first);
         assert_eq!(equals.root, PathBuf::from("src"));
 
-        let Action::Run(spaced) = run(&["--sort", "name", "--color", "never", "src"]).unwrap()
+        let Action::Run(spaced) =
+            run(&["--sort", "name", "--color", "never", "--jobs", "2", "src"]).unwrap()
         else {
             panic!()
         };
         assert_eq!(spaced.sort, SortMode::Name);
         assert_eq!(spaced.color, ColorMode::Never);
+        assert_eq!(spaced.jobs, 2);
+    }
+
+    #[test]
+    fn parses_combined_jobs() {
+        let Action::Run(cfg) = run(&["-j4"]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(cfg.jobs, 4);
     }
 
     #[test]
     fn rejects_zero_level() {
         assert!(run(&["-L", "0"]).is_err());
+    }
+
+    #[test]
+    fn rejects_zero_jobs() {
+        assert!(run(&["-j", "0"]).is_err());
+        assert!(run(&["--jobs=0"]).is_err());
     }
 
     #[test]

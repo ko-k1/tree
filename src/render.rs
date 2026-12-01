@@ -17,6 +17,7 @@ pub struct NameStyle {
     pub classify: bool,
     pub broken: bool,
     pub root: bool,
+    pub dirs_only: bool,
     pub target_type: Option<FileType>,
     pub target_mode: Option<libc::mode_t>,
 }
@@ -49,10 +50,6 @@ impl Output {
         Ok(())
     }
 
-    pub fn color_enabled(&self) -> bool {
-        self.color
-    }
-
     pub fn flush(&mut self) -> io::Result<()> {
         if !self.buf.is_empty() {
             sys::write_all(libc::STDOUT_FILENO, &self.buf)?;
@@ -78,11 +75,11 @@ impl Output {
         if let Some(code) = code {
             self.write(code)?;
         }
-        self.write(name)?;
+        write_printed(self, name)?;
         if code.is_some() {
             self.write(b"\x1b[0m")?;
         }
-        if let Some(suffix) = suffix(file_type, mode, style.classify, style.root) {
+        if let Some(suffix) = suffix(file_type, mode, style.classify, style.root, style.dirs_only) {
             self.write_byte(suffix)?;
         }
 
@@ -92,11 +89,17 @@ impl Output {
             if self.color {
                 self.write(color_code(target_type, style.target_mode, false))?;
             }
-            self.write(target)?;
+            write_printed(self, target)?;
             if self.color {
                 self.write(b"\x1b[0m")?;
             }
-            if let Some(suffix) = suffix(target_type, style.target_mode, style.classify, false) {
+            if let Some(suffix) = suffix(
+                target_type,
+                style.target_mode,
+                style.classify,
+                false,
+                style.dirs_only,
+            ) {
                 self.write_byte(suffix)?;
             }
         }
@@ -138,11 +141,14 @@ fn suffix(
     mode: Option<libc::mode_t>,
     classify: bool,
     root: bool,
+    dirs_only: bool,
 ) -> Option<u8> {
     if !classify {
         return None;
     }
     match file_type {
+        // Upstream Ftype() suppresses the directory slash under -d.
+        FileType::Directory if dirs_only => None,
         FileType::Directory => Some(b'/'),
         FileType::File => {
             if mode.is_some_and(|m| m & 0o111 != 0) {
@@ -184,6 +190,56 @@ fn color_code(file_type: FileType, mode: Option<libc::mode_t>, broken: bool) -> 
     }
 }
 
+/// Matches upstream `printit` for the alpha's default `-N`/no-`-Q` mode.
+/// Valid UTF-8 takes the wide-character path and prints non-control characters
+/// verbatim. Invalid UTF-8 takes the byte path, which escapes C0 controls,
+/// backslash, and space and uses octal for other non-printable bytes.
+fn write_printed(out: &mut Output, bytes: &[u8]) -> io::Result<()> {
+    // Names are normally printable ASCII; keep that path free of UTF-8
+    // decoding and per-character branching.
+    if bytes
+        .iter()
+        .all(|&byte| byte == b' ' || byte == b'\\' || byte.is_ascii_graphic())
+    {
+        return out.write(bytes);
+    }
+
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        let mut buf = [0u8; 4];
+        for ch in text.chars() {
+            if ch.is_control() {
+                write_octal(out, ch as u32)?;
+            } else {
+                out.write(ch.encode_utf8(&mut buf).as_bytes())?;
+            }
+        }
+        return Ok(());
+    }
+
+    for &byte in bytes {
+        if (7..=13).contains(&byte) {
+            out.write_byte(b'\\')?;
+            out.write_byte(b"abtnvfr"[(byte - 7) as usize])?;
+        } else if byte == b'\\' {
+            out.write(b"\\\\")?;
+        } else if byte == b' ' {
+            out.write(b"\\ ")?;
+        } else if byte.is_ascii_graphic() {
+            out.write_byte(byte)?;
+        } else {
+            write_octal(out, u32::from(byte))?;
+        }
+    }
+    Ok(())
+}
+
+fn write_octal(out: &mut Output, value: u32) -> io::Result<()> {
+    out.write_byte(b'\\')?;
+    out.write_byte(b'0' + ((value >> 6) & 0o7) as u8)?;
+    out.write_byte(b'0' + ((value >> 3) & 0o7) as u8)?;
+    out.write_byte(b'0' + (value & 0o7) as u8)
+}
+
 fn write_padded_u64(out: &mut Output, value: u64, width: usize) -> io::Result<()> {
     let mut buf = [0u8; 20];
     let mut i = buf.len();
@@ -222,8 +278,8 @@ fn write_human_size(out: &mut Output, size: u64) -> io::Result<()> {
     let text = if size < 1024 {
         size.to_string()
     } else {
-        const UNITS: [char; 5] = ['K', 'M', 'G', 'T', 'P'];
-        let mut value = size as f64;
+        const UNITS: [char; 8] = ['K', 'M', 'G', 'T', 'P', 'E', 'Z', 'Y'];
+        let mut value = size as f64 / 1024.0;
         let mut unit = 0usize;
         while value >= 1024.0 && unit + 1 < UNITS.len() {
             value /= 1024.0;

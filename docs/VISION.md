@@ -31,15 +31,17 @@ trees.
 - Full upstream `tree` option parity in the alpha.
 - HTML, XML, JSON, or other machine-readable output in the alpha.
 - `--gitignore`, `--fromfile`, or pattern matching in the alpha.
-- Parallel traversal by default. It is a later experiment, not a substitute
-  for a fast single-threaded path.
+- Parallel traversal by default. An opt-in bounded parallel path exists, but
+  the default remains the streaming single-threaded path until parallel output
+  and memory behavior justify the switch.
 - Windows and macOS support in the current Linux-first phase.
 - Locale-aware collation or charset selection in the alpha.
 
 ## Principles
 
 - **Measure before optimizing.** A change that claims speed must come with a
-  reproducible comparison and a correctness check.
+  reproducible comparison and a correctness check. Parallelism is opt-in unless
+  it wins without changing default ordering or memory expectations.
 - **Compatibility before micro-optimization.** Output differences are defects,
   even when the faster path is tempting.
 - **Keep the syscall boundary small.** All unsafe libc calls live in `sys.rs`;
