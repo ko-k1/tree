@@ -106,7 +106,14 @@ impl DirReader {
                 if err.kind() == io::ErrorKind::Interrupted {
                     continue;
                 }
-                return Err(err);
+                // Upstream's read_dir() treats a NULL readdir() as end of
+                // directory and never inspects errno. Linux procfs can fail
+                // getdents64 with EINVAL (for example
+                // /proc/<zombie>/task/<pid>/net) or EACCES; propagating those
+                // errors made a whole-root walk fail and diverge from
+                // upstream. Stop this directory and keep the entries already
+                // collected, matching readdir's end-of-stream behavior.
+                break;
             }
             if n == 0 {
                 break;

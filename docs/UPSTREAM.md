@@ -96,10 +96,13 @@ These are design choices or alpha limits, not accidental mismatches:
   Upstream calls `getinfo`/`lstat` for every entry. This is a major reason
   tree-rs is faster, and it is observable only on filesystems with unreliable
   `d_type` or under concurrent mutation.
-- **Error output is atomic in parallel mode.** The streaming path can print
-  earlier entries before a later read error. The parallel path builds the tree
-  first, so it aborts before rendering those lines. Both report the error and
-  use the same exit status; successful output is byte-identical.
+- **Directory enumeration errors end the directory.** Upstream's `read_dir`
+  does not inspect `readdir` errors; tree-rs now treats `getdents64` errors
+  the same way, keeping entries already read and continuing the walk. This
+  matters for procfs pseudo-directories such as a zombie task's `net`, which
+  can return `EINVAL` or `EACCES`. Root/child open failures still produce
+  `[error opening dir]`. The parallel path builds the tree first; a fatal parse
+  or write error can still abort before rendering earlier entries.
 - **Memory shape.** The parallel path retains the full tree; the streaming
   default retains only the current directory and ancestors. [ADR 0002](adr/0002-opt-in-parallel-traversal.md)
   records the trade-off.
@@ -133,6 +136,6 @@ and the same flags for both binaries. They covered:
   and `-j 8`; and the benchmark corpora at `-j 1` plus metadata (`-h`/`-C`)
   comparisons at `-j 1` and `-j 4`.
 
-The automated suite currently has **8 unit tests and 28 integration tests (36
+The automated suite currently has **8 unit tests and 29 integration tests (37
 total)**. The Rust checks and the release build are listed in
 [STATUS.md](STATUS.md).

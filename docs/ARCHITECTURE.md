@@ -127,10 +127,11 @@ CLI -> Config -> walk::run
   beyond realistic directory sizes but is an explicit alpha limit.
 - **Recursion depth.** Both walkers use function recursion. Extremely deep trees
   can exhaust the process stack; a bounded iterative walker is future work.
-- **Error atomicity differs in parallel mode.** The streaming path may have
-  emitted earlier lines before a later read error aborts. The parallel path
-  builds first, so it can abort before rendering those lines. Successful output
-  is identical.
+- **Error atomicity differs in parallel mode.** Directory enumeration errors
+  end that directory and are not fatal, matching upstream's `readdir` behavior.
+  A fatal parse or write error in the streaming path may leave earlier lines
+  emitted; the parallel path builds first, so it can abort before rendering its
+  entries. Successful output is identical.
 - **Symlinks are not traversed.** A child directory symlink is displayed and
   classified by its target, counted as a directory, and not descended; the
   target is statted for classification. A root symlink is followed for opening

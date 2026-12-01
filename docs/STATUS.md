@@ -5,8 +5,8 @@ Last reviewed: 2026-12-01
 ## Current State
 
 The repository contains a working alpha implementation of `tree-rs` (Cargo
-package version `0.1.0-alpha.1`). It builds a single `tree` binary, has 35
-passing tests (8 CLI unit tests and 28 integration tests), and has a reproducible
+package version `0.1.0-alpha.1`). It builds a single `tree` binary, has 37
+passing tests (8 CLI unit tests and 29 integration tests), and has a reproducible
 benchmark harness. The default traversal is streaming and single-threaded;
 `-j N` opts into bounded parallel subtree traversal. No tagged release or
 packaged artifact exists yet.
@@ -20,7 +20,7 @@ accepted. `-j` is a tree-rs extension; upstream 2.1.0 has no parallel option.
 
 - `cargo fmt --check` passes.
 - `cargo clippy --all-targets -- -D warnings` passes.
-- `cargo test --locked` passes: 8 unit tests and 28 integration tests.
+- `cargo test --locked` passes: 8 unit tests and 29 integration tests.
 - `cargo build --release --locked` produces `target/release/tree`.
 - Differential output matches `tree` 2.1.0 on the integration fixture under
   `LC_ALL=C.UTF-8` for: default listing, `-a`, `-d`, `-i`, `-f`, `-L 2`, `-F`,
@@ -44,6 +44,9 @@ accepted. `-j` is a tree-rs extension; upstream 2.1.0 has no parallel option.
   directory prints `[error opening dir]`, exits 0, and counts the root as one
   file. A symlink used as the root keeps symlink metadata while its target is
   traversed.
+- A full `/` walk, including `/proc`, completes with status 0. `getdents64`
+  errors such as procfs `EINVAL`/`EACCES` end the current directory instead of
+  aborting the walk, matching upstream's `readdir` behavior.
 - The parallel walker is checked against the streaming walker for output and
   status with default flags, `-s -F -f`, `-d -F --dirsfirst -r`, `-L 2`,
   `-i -F`, and `-a -C -F`, and against the reference for `/usr/include` and the

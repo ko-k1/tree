@@ -61,9 +61,11 @@ Costs and risks:
 - The parallel path retains the whole tree's arenas, names, and metadata until
   rendering finishes. The streaming path retains only the current directory and
   its ancestors.
-- A read error in a later directory aborts the parallel build before earlier
-  output is rendered; the streaming path may already have emitted those lines.
-  Successful output is identical, and both report the error.
+- A fatal scan error, such as malformed directory data, aborts the parallel
+  build before entries are rendered; the streaming path may already have emitted
+  those lines. Ordinary `getdents64` errors end the directory instead and are
+  not fatal, matching upstream's `readdir` behavior. Successful output is
+  identical.
 - The threshold and worker count are heuristics. Flat directories and
   single-child chains have little or no sibling work.
 - Parallel output is rendered on the main thread. This preserves ordering but

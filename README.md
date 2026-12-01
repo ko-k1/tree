@@ -125,6 +125,10 @@ it exists.
 - A missing root exits with status 2. An existing but unreadable root prints
   `[error opening dir]`, keeps upstream's observed exit status 0, and counts
   the root as one file. This includes broken symlinks and symlinks to files.
+- A `getdents64` error while reading an opened directory ends that directory
+  instead of aborting the walk, keeping entries already collected. This matches
+  upstream's `readdir` behavior and matters for procfs pseudo-directories that
+  return `EINVAL` or `EACCES`.
 - A symlink used as the root is shown with symlink metadata and an `@` suffix
   under `-F`; its directory target is still traversed.
 - `--sort=none` and `--color=...` are alpha extensions; upstream `tree` 2.1.0

@@ -328,6 +328,74 @@ fn missing_root_exits_two_and_prints_an_error_line() {
 }
 
 #[test]
+fn procfs_getdents_error_ends_the_directory_without_aborting() {
+    if !Path::new("/proc/self/stat").exists() {
+        return;
+    }
+
+    // A zombie task's procfs "net" directory opens successfully but
+    // getdents64 returns EINVAL. Upstream's readdir path treats that as an
+    // empty/end-of-directory and still succeeds.
+    let mut helper = Command::new("true").spawn().expect("spawn helper process");
+    let pid = helper.id();
+    let path = format!("/proc/{pid}/task/{pid}/net");
+    let mut zombie = false;
+    for _ in 0..200 {
+        let state = fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                stat.rsplit_once(") ")
+                    .map(|(_, tail)| tail.as_bytes().first().copied())
+            })
+            .flatten();
+        if state == Some(b'Z') {
+            zombie = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    if !zombie {
+        let _ = helper.kill();
+        let _ = helper.wait();
+        panic!("helper process did not become a zombie");
+    }
+
+    let readdir_error = match fs::read_dir(&path) {
+        Ok(mut entries) => entries.next().and_then(|entry| entry.err()),
+        Err(error) => Some(error),
+    };
+    if readdir_error.is_none() {
+        helper.wait().unwrap();
+        return;
+    }
+
+    for extra in [&[][..], &["-j", "4"][..]] {
+        let output = Command::new(BIN)
+            .args(["-n", "--noreport"])
+            .args(extra)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "tree failed for {path} with {extra:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.stderr.is_empty(),
+            "unexpected stderr for {path} with {extra:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.stdout,
+            format!("{path}\n").into_bytes(),
+            "unexpected output for {path} with {extra:?}"
+        );
+    }
+    helper.wait().unwrap();
+}
+
+#[test]
 fn file_root_counts_as_one_file() {
     let fixture = fixture();
     let file = fixture.0.join("a.txt");

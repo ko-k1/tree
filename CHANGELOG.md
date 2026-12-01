@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Names and symlink targets now use upstream-style `printit` escaping for
   control bytes and invalid UTF-8 (`\012`, `\377`, and so on) instead of
   writing raw bytes.
+- `getdents64` errors end the current directory instead of aborting the whole
+  walk, matching upstream's `readdir` behavior. This fixes failed root walks on
+  procfs pseudo-directories that return `EINVAL` or `EACCES`.
 
 ### Changed
 
