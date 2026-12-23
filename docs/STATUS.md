@@ -51,12 +51,23 @@ accepted. `-j` is a tree-rs extension; upstream 2.1.0 has no parallel option.
   status with default flags, `-s -F -f`, `-d -F --dirsfirst -r`, `-L 2`,
   `-i -F`, and `-a -C -F`, and against the reference for `/usr/include` and the
   fixture at several worker counts.
-- Benchmark medians across three 9-run sessions (warm cache, stdout
-  `/dev/null`, this aarch64/btrfs machine) ranged: 7.9-9.2 ms vs 47.3-51.4 ms
-  (wide), 2.7-3.0 ms vs 11.5-12.4 ms (deep), 2.8-3.8 ms vs 23.6-25.4 ms
-  (mixed), and 22.5-24.2 ms vs 102.6-111.4 ms (`/usr/include`). Output
-  verification passed for every case. Host load was not controlled; medians
-  are not directly comparable across benchmark tables.
+- Benchmark medians across three 9-run sessions on 2026-12-01 (warm cache,
+  stdout `/dev/null`, an aarch64/btrfs setup) ranged: 7.9-9.2 ms vs
+  47.3-51.4 ms (wide), 2.7-3.0 ms vs 11.5-12.4 ms (deep), 2.8-3.8 ms vs
+  23.6-25.4 ms (mixed), and 22.5-24.2 ms vs 102.6-111.4 ms (`/usr/include`).
+  Output verification passed for every case. Host load was not controlled;
+  medians are not directly comparable across benchmark tables. These numbers
+  predate the smaller `Item` layout in both walkers
+  ([#1](https://github.com/ko-k1/tree/pull/1),
+  [#2](https://github.com/ko-k1/tree/pull/2)) and have not been re-measured on
+  that setup.
+- The smaller `Item` layout was compared with the previous tree-rs version on
+  2026-12-23 (interleaved warm-cache runs, aarch64/f2fs under `proot`, which
+  slows file syscalls). The wide corpus improved from 28.0 ms to 21.9 ms by
+  default and from 17.2 ms to 13.0 ms at `-j 4`; mixed and `/usr/include`
+  showed no measurable time change in either mode. At `-j 4`, peak memory for
+  plain listings fell from 4.2-6.0 MiB to 2.8-3.4 MiB across the three cases,
+  and with `-s` it rose from 4.2-5.8 MiB to 4.6-6.0 MiB.
 - Repeated seven- and nine-run comparisons of the opt-in parallel path were
   inconsistent: one `-h` run improved mixed 13.2 ms to 8.3 ms and a `-C` run
   improved `/usr/include` 81.2 ms to 55.3 ms, while another `-C` run regressed
@@ -87,7 +98,8 @@ accepted. `-j` is a tree-rs extension; upstream 2.1.0 has no parallel option.
 - Environment color controls (`NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`) are not
   implemented; only flags and TTY detection are honored.
 - Benchmarking covers warm caches and `/dev/null` output only; cold-cache,
-  TTY, pipe, parallel memory, and multi-filesystem behavior are not measured.
+  TTY, pipe, and multi-filesystem behavior are not measured. Peak memory is
+  measured only at `-j 4`, on small trees under `proot`.
 - There is no packaging, installation script, man page, or release tag.
 
 ## Unverified
