@@ -86,6 +86,26 @@ separately because they are workload-dependent.
 | 100 dirs x 100 files | 2.8-3.8 ms | 23.6-25.4 ms | 6.6-8.5x |
 | `/usr/include` (40,807 entries) | 22.5-24.2 ms | 102.6-111.4 ms | 4.6-4.9x |
 
+That table predates a smaller in-memory entry layout
+([#1](https://github.com/ko-k1/tree/pull/1),
+[#2](https://github.com/ko-k1/tree/pull/2)) and has not been re-measured on the
+same setup. The next table compares tree-rs before and after that change, using
+medians of 41 to 336 interleaved warm-cache runs per row on 2026-12-23:
+
+| Corpus | Mode | Before | After | Speedup |
+| --- | --- | ---: | ---: | ---: |
+| 20,000 files in one directory | default | 28.0 ms | 21.9 ms | 1.25x |
+| 100 dirs x 100 files | default | 47.2 ms | 47.2 ms | none measurable |
+| `/usr/include` (8,943 entries) | default | 153.6 ms | 150.0 ms | none measurable |
+| 20,000 files in one directory | `-j 4` | 17.2 ms | 13.0 ms | 1.30x |
+| 100 dirs x 100 files | `-j 4` | 43.6 ms | 43.2 ms | none measurable |
+| `/usr/include` (8,943 entries) | `-j 4` | 125.7 ms | 128.6 ms | none measurable |
+
+These runs used f2fs under `proot`, which intercepts and slows file syscalls.
+Compare only the before and after values within a row: the absolute times are
+not comparable with the first table, and the default and `-j 4` rows come from
+separate sessions. Speedup is the median of the paired run ratios.
+
 These numbers are evidence for this implementation on this machine, not a
 universal "fastest" claim; run-to-run variance is material. The opt-in parallel
 path was workload- and run-dependent on formatting-heavy `-h`/`-C` runs and did
