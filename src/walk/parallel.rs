@@ -53,12 +53,19 @@ struct Item {
     entry: Entry,
     file_type: FileType,
     effective_type: FileType,
+    /// Present only for symlinks and entries that were statted, so a plain
+    /// listing neither sorts nor retains an unused `libc::stat` per entry.
+    details: Option<Box<Details>>,
+    child: Child,
+}
+
+#[derive(Default)]
+struct Details {
     stat: Option<libc::stat>,
     target: Option<Vec<u8>>,
     target_type: Option<FileType>,
     target_mode: Option<libc::mode_t>,
     broken: bool,
-    child: Child,
 }
 
 struct DirNode {
@@ -155,8 +162,10 @@ impl Walker {
         prefix: &mut Vec<u8>,
         counts: &mut Counts,
     ) -> io::Result<()> {
+        let no_details = Details::default();
         let last = node.items.len().saturating_sub(1);
         for (index, item) in node.items.iter().enumerate() {
+            let details = item.details.as_deref().unwrap_or(&no_details);
             let name = sys::entry_name(&node.arena, &item.entry);
             let is_last = index == last;
 
@@ -170,7 +179,11 @@ impl Walker {
             }
 
             if let Some(size_mode) = self.cfg.size {
-                let size = item.stat.as_ref().map(|st| st.st_size as u64).unwrap_or(0);
+                let size = details
+                    .stat
+                    .as_ref()
+                    .map(|st| st.st_size as u64)
+                    .unwrap_or(0);
                 self.out.write_size(size, size_mode)?;
             }
 
@@ -186,16 +199,16 @@ impl Walker {
             self.out.write_name(
                 display_name,
                 item.file_type,
-                item.stat.as_ref().map(|st| st.st_mode),
+                details.stat.as_ref().map(|st| st.st_mode),
                 NameStyle {
                     classify: self.cfg.classify,
-                    broken: item.broken,
+                    broken: details.broken,
                     root: false,
                     dirs_only: self.cfg.dirs_only,
-                    target_type: item.target_type,
-                    target_mode: item.target_mode,
+                    target_type: details.target_type,
+                    target_mode: details.target_mode,
                 },
-                item.target.as_deref(),
+                details.target.as_deref(),
             )?;
 
             if item.effective_type.is_dir() {
@@ -327,15 +340,23 @@ fn scan_dir(
             None
         };
 
+        let details = if file_type == FileType::Symlink || stat.is_some() {
+            Some(Box::new(Details {
+                stat,
+                target,
+                target_type,
+                target_mode: target_stat.as_ref().map(|st| st.st_mode),
+                broken: file_type == FileType::Symlink && target_stat.is_none(),
+            }))
+        } else {
+            None
+        };
+
         items.push(Item {
             entry: *entry,
             file_type,
             effective_type,
-            stat,
-            target,
-            target_type,
-            target_mode: target_stat.as_ref().map(|st| st.st_mode),
-            broken: file_type == FileType::Symlink && target_stat.is_none(),
+            details,
             child: Child::None,
         });
     }
